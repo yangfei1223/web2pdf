@@ -188,7 +188,7 @@ def merge_pdfs(articles: list[Article], out_dir: Path) -> Path:
     for art in articles:
         start = len(writer.pages)
         writer.append(str(out_dir / art.pdf))
-        writer.add_outline_item(f"{art.idx:02d}. {art.title}", start)
+        writer.add_outline_item(title=f"{art.idx:02d}. {art.title}", page_number=start)
 
     writer.add_metadata({
         "/Title": "生成扩散模型漫谈（苏剑林·科学空间）",
