@@ -13,8 +13,11 @@
 ```shell
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/playwright install chromium
+.venv/bin/playwright install chromium   # 仅当本机没有 Google Chrome 时才需要
 ```
+
+脚本优先复用系统已装的 Google Chrome（`channel="chrome"`，零额外下载）；
+没有 Chrome 时自动回退到 Playwright 自带的 Chromium（需执行上面最后一行）。
 
 ## 使用
 

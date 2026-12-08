@@ -74,6 +74,8 @@ PRINT_CSS = """
     height: auto;
   }
   .title-wrap h1 a { text-decoration: none; color: #000; }
+  /* 隐藏小节标题后的锚点符号（如 “新的起点 #” 的 #） */
+  #PostContent :is(h1, h2, h3, h4) > a[href^="#"] { display: none; }
 }
 """
 
@@ -141,6 +143,24 @@ def export_one(page: Page, art: Article, out_dir: Path) -> None:
     except PWTimeout:
         log("  [warn] 图片等待超时，按当前状态导出")
 
+    # 清理标题下元数据行的噪音：去掉“N位读者”和“Kimi 引用”按钮，保留 By/作者/日期
+    try:
+        page.evaluate(
+            """() => {
+                document.querySelectorAll('#kimi').forEach(el => el.remove());
+                const sub = document.querySelector('.PostHead .submitted');
+                if (sub) {
+                    const spans = Array.from(sub.querySelectorAll(':scope > span'))
+                        .map(s => s.textContent.trim()).filter(Boolean);
+                    const author = spans.find((s, i) => i > 0 && s !== 'By' && !/^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !s.includes('位读者'));
+                    const date = spans.find(s => /^\\d{4}-\\d{2}-\\d{2}$/.test(s));
+                    sub.textContent = ['By', author, date].filter(Boolean).join(' ');
+                }
+            }"""
+        )
+    except Exception as e:
+        log(f"  [warn] 元数据清理失败（不影响导出）: {type(e).__name__}")
+
     # 注入补充打印样式后导出
     page.add_style_tag(content=PRINT_CSS)
     page.emulate_media(media="print")
@@ -157,9 +177,9 @@ def export_one(page: Page, art: Article, out_dir: Path) -> None:
 
 
 def count_pages(pdf_path: Path) -> int:
-    import fitz  # pymupdf
+    import pymupdf
 
-    with fitz.open(pdf_path) as doc:
+    with pymupdf.open(pdf_path) as doc:
         return doc.page_count
 
 
@@ -178,6 +198,19 @@ def merge_pdfs(articles: list[Article], out_dir: Path) -> Path:
     with open(merged, "wb") as f:
         writer.write(f)
     return merged
+
+
+BROWSER_FALLBACK_NOTE = "已回退到 Playwright 自带 Chromium（如未安装：playwright install chromium）"
+
+
+def launch_browser(p):
+    """优先复用系统 Google Chrome（channel="chrome"，官方支持，零下载），
+    避免下载 Playwright 专属内核；系统无 Chrome 时回退自带内核。"""
+    try:
+        return p.chromium.launch(headless=True, channel="chrome")
+    except Exception as e:
+        log(f"[info] 系统 Chrome 不可用（{type(e).__name__}），{BROWSER_FALLBACK_NOTE}")
+        return p.chromium.launch(headless=True)
 
 
 def main() -> int:
@@ -225,7 +258,7 @@ def main() -> int:
 
     if todo:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
+            browser = launch_browser(p)
             context = browser.new_context(
                 viewport={"width": 1280, "height": 2000},
                 # 站点检测 UA，伪装常规 Chrome
