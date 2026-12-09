@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-export_spaces.py — 批量导出科学空间《生成扩散模型漫谈》系列为 PDF。
+export_spaces.py — 批量导出科学空间系列文章为 PDF（多系列支持）。
 
 路线（详见 docs/plans/2026-12-08-spaces-diffusion-series-pdf-design.md）：
 Playwright 直接打开原页面（真实 Chromium 自动过 JS Cookie 挑战，
@@ -8,10 +8,11 @@ Playwright 直接打开原页面（真实 Chromium 自动过 JS Cookie 挑战，
 最后用 pypdf 按序合并并添加书签。
 
 用法：
-    .venv/bin/python export_spaces.py                 # 全量 31 篇 + 合并
-    .venv/bin/python export_spaces.py --only 1,5,31   # 只导指定序号（样本验证）
+    .venv/bin/python export_spaces.py                        # 默认系列：生成扩散模型漫谈
+    .venv/bin/python export_spaces.py --series vae           # 变分自编码器系列
+    .venv/bin/python export_spaces.py --series vae --only 1,5  # 样本试跑
     .venv/bin/python export_spaces.py --url https://spaces.ac.cn/archives/XXXX  # 追加文章
-    .venv/bin/python export_spaces.py --force         # 忽略已有单篇，全部重导
+    .venv/bin/python export_spaces.py --force                # 忽略已有单篇，全部重导
 """
 
 from __future__ import annotations
@@ -29,16 +30,45 @@ from playwright.sync_api import sync_playwright, Page, TimeoutError as PWTimeout
 
 BASE = "https://spaces.ac.cn/archives"
 
-# 系列文章 ID（已逐一验证可达，2026-12-08）。
-# 标题运行时从页面 .PostHead h1 提取，不在此硬编码。
-SERIES_IDS = [
-    9119, 9152, 9164, 9181, 9209, 9228, 9245, 9246, 9257, 9262,
-    9271, 9280, 9305, 9370, 9379, 9467, 9497, 9509, 9662, 9668,
-    9881, 10047, 10055, 10077, 10085, 10567, 10617, 10633, 10711,
-    10958, 11428,
-]
-
-MERGED_NAME = "生成扩散模型漫谈_合集.pdf"
+# 已收录系列（ID 清单均已逐一验证可达；标题运行时从页面 .PostHead h1 提取）。
+# 新系列：往 SERIES 加一项即可，配合 build_book.py 的 BOOKS 配置成书。
+SERIES = {
+    "diffusion": {
+        "name": "生成扩散模型漫谈",
+        "ids": [
+            9119, 9152, 9164, 9181, 9209, 9228, 9245, 9246, 9257, 9262,
+            9271, 9280, 9305, 9370, 9379, 9467, 9497, 9509, 9662, 9668,
+            9881, 10047, 10055, 10077, 10085, 10567, 10617, 10633, 10711,
+            10958, 11428,
+        ],
+        "dir": "out/diffusion",
+        "merged": "生成扩散模型漫谈_合集.pdf",
+    },
+    "vae": {
+        "name": "变分自编码器",
+        "ids": [5253, 5343, 5383, 5887, 7381, 7725, 8404, 8791],
+        "dir": "out/vae",
+        "merged": "变分自编码器_合集.pdf",
+    },
+    "flow": {
+        "name": "细水长flow",
+        "ids": [5776, 5807, 5977, 6482, 10667],
+        "dir": "out/flow",
+        "merged": "细水长flow_合集.pdf",
+    },
+    "text_search": {
+        "name": "搜出来的文本",
+        "ids": [8062, 8084, 8119, 8194],
+        "dir": "out/text_search",
+        "merged": "搜出来的文本_合集.pdf",
+    },
+    "gan": {
+        "name": "能量视角下的GAN模型",
+        "ids": [6316, 6331, 6612],
+        "dir": "out/gan",
+        "merged": "能量视角下的GAN模型_合集.pdf",
+    },
+}
 
 # 注入的补充打印样式。主题 geekg 自带的 @media print 已隐藏侧栏/评论/打赏等，
 # 这里只补充：中文行高、公式/代码/图片防分页截断、代码块换行、标题后防孤行。
@@ -183,7 +213,7 @@ def count_pages(pdf_path: Path) -> int:
         return doc.page_count
 
 
-def merge_pdfs(articles: list[Article], out_dir: Path) -> Path:
+def merge_pdfs(articles: list[Article], out_dir: Path, merged_name: str) -> Path:
     writer = PdfWriter()
     for art in articles:
         start = len(writer.pages)
@@ -191,10 +221,10 @@ def merge_pdfs(articles: list[Article], out_dir: Path) -> Path:
         writer.add_outline_item(title=f"{art.idx:02d}. {art.title}", page_number=start)
 
     writer.add_metadata({
-        "/Title": "生成扩散模型漫谈（苏剑林·科学空间）",
+        "/Title": f"{merged_name.removesuffix('.pdf')}（苏剑林·科学空间）",
         "/Author": "苏剑林（原始内容）spaces.ac.cn",
     })
-    merged = out_dir / MERGED_NAME
+    merged = out_dir / merged_name
     with open(merged, "wb") as f:
         writer.write(f)
     return merged
@@ -214,8 +244,10 @@ def launch_browser(p):
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="导出科学空间《生成扩散模型漫谈》系列为 PDF")
-    ap.add_argument("--out-dir", default="out", help="输出目录（默认 out/）")
+    ap = argparse.ArgumentParser(description="导出科学空间系列文章为 PDF（多系列）")
+    ap.add_argument("--series", default="diffusion", choices=sorted(SERIES),
+                    help=f"系列名（默认 diffusion，可选：{'、'.join(sorted(SERIES))}）")
+    ap.add_argument("--out-dir", default=None, help="输出目录（默认按系列配置）")
     ap.add_argument("--only", default="", help="只导出指定序号，如 1,5,31")
     ap.add_argument("--url", action="append", default=[],
                     help="追加文章 URL（排在系列之后），可多次使用")
@@ -224,11 +256,12 @@ def main() -> int:
     ap.add_argument("--delay", type=float, default=1.5, help="文章间隔秒数（默认 1.5）")
     args = ap.parse_args()
 
-    out_dir = Path(args.out_dir)
+    conf = SERIES[args.series]
+    out_dir = Path(args.out_dir) if args.out_dir else Path(conf["dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "manifest.json"
 
-    articles = [Article(idx=i, url=f"{BASE}/{aid}") for i, aid in enumerate(SERIES_IDS, 1)]
+    articles = [Article(idx=i, url=f"{BASE}/{aid}") for i, aid in enumerate(conf["ids"], 1)]
     for j, url in enumerate(args.url, len(articles) + 1):
         articles.append(Article(idx=j, url=url))
 
@@ -314,8 +347,8 @@ def main() -> int:
     log(f"\nmanifest 已更新：{manifest_path}")
 
     if not args.no_merge and articles:
-        log(f"\n合并 {len(articles)} 篇 → {MERGED_NAME}")
-        merged = merge_pdfs(articles, out_dir)
+        log(f"\n合并 {len(articles)} 篇 → {conf['merged']}")
+        merged = merge_pdfs(articles, out_dir, conf["merged"])
         total = count_pages(merged)
         log(f"合集完成：{merged}（{total} 页，{len(articles)} 条书签）")
 
